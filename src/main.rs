@@ -1,8 +1,13 @@
-use actix_web::http::header::{self, HeaderValue};
-use actix_web::{App, HttpResponse, HttpServer, Responder, web};
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::http::header::{self, HeaderValue};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 struct TermEntry {
@@ -47,20 +52,24 @@ fn autocomplete<'a>(
 }
 
 async fn autocomplete_route(
-    search_info: web::Query<SearchInfo>,
-    data: web::Data<HashMap<u16, Vec<String>>>,
-) -> impl Responder {
+    Query(search_info): Query<SearchInfo>,
+    State(data): State<Arc<HashMap<u16, Vec<String>>>>,
+) -> Response {
     let start = std::time::Instant::now();
 
     let prefix = search_info.prefix.to_lowercase();
     let kommunenummer = search_info.kommunenummer.to_owned();
     let Some(results) = autocomplete(&prefix, kommunenummer, &data) else {
-        return HttpResponse::UnprocessableEntity().json(json!({
-            "message": "Invalid kommunenummer",
-        }));
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "message": "Invalid kommunenummer",
+            })),
+        )
+            .into_response();
     };
 
-    let mut response = HttpResponse::Ok().json(results);
+    let mut response = Json(results).into_response();
     let headers = response.headers_mut();
     headers.append(
         header::ACCESS_CONTROL_ALLOW_ORIGIN,
@@ -84,35 +93,30 @@ async fn autocomplete_route(
     response
 }
 
-async fn health_route() -> impl Responder {
-    HttpResponse::Ok().json(json!({ "status": "ok" }))
+async fn health_route() -> impl IntoResponse {
+    Json(json!({ "status": "ok" }))
 }
 
-#[actix_web::main]
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> std::io::Result<()> {
     // Print process ID
     println!("Process ID: {}", std::process::id());
 
     let start = std::time::Instant::now();
     println!("Loading data...");
-    let data = web::Data::new(
-        load_csv_data("data/adresser.filtered.csv.gz").expect("Failed to load CSV data"),
-    );
+    let data =
+        Arc::new(load_csv_data("data/adresser.filtered.csv.gz").expect("Failed to load CSV data"));
     println!("Data loaded in: {:?}", start.elapsed());
 
     let port = std::env::var("PORT").unwrap_or("8080".to_string());
 
-    HttpServer::new(move || {
-        App::new()
-            .app_data(data.clone())
-            .route("/autocomplete", web::get().to(autocomplete_route))
-            .route("/health", web::get().to(health_route))
-    })
-    .workers(2)
-    .max_connections(500)
-    .bind(format!("0.0.0.0:{}", port))?
-    .run()
-    .await
+    let app = Router::new()
+        .route("/autocomplete", get(autocomplete_route))
+        .route("/health", get(health_route))
+        .with_state(data);
+
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await?;
+    axum::serve(listener, app).await
 }
 
 #[cfg(test)]
