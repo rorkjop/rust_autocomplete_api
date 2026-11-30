@@ -22,6 +22,7 @@
           [
             rustc
             cargo
+            cargo-outdated
             rustfmt
             clippy
             gzip
