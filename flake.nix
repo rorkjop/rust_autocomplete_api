@@ -12,7 +12,7 @@
   }:
     flake-utils.lib.eachDefaultSystem (system: let
       mv = multiverse.multiverse.${system};
-      rustPin = mv.revOf "rustc" "1.99.0";
+      rustPin = mv.revOf "rustc" "1.99.1";
       pkgs = mv.at rustPin;
     in {
       # xsv is not maintained and missing from nixpkgs, so we build it from source
